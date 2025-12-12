@@ -1,0 +1,404 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>DSR Feedback</title>
+
+  <style>
+    :root{
+      --bg:#070707;
+      --text:#d6d6d6;
+      --muted:#9a9a9a;
+      --copper:#b87333;
+      --panel: rgba(255,255,255,.03);
+      --panelBorder: rgba(255,255,255,.08);
+      --btnBg:#111;
+    }
+    body{
+      margin:0;
+      background:var(--bg);
+      color:var(--text);
+      font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;
+    }
+    .container{ max-width:980px; margin:auto; padding:16px; }
+
+    .bar{
+      position:sticky; top:0; z-index:10;
+      background:rgba(7,7,7,.9);
+      backdrop-filter:blur(10px);
+      padding:10px;
+      border:1px solid var(--panelBorder);
+      border-radius:14px;
+      display:flex; gap:10px; align-items:center;
+      margin-bottom:14px;
+    }
+    .bar .left{ margin-right:auto; font-size:12px; color:var(--muted); }
+
+    button, select{
+      padding:10px 12px;
+      border-radius:12px;
+      border:1px solid rgba(255,255,255,.2);
+      background:var(--btnBg);
+      color:var(--text);
+      cursor:pointer;
+    }
+    button.primary{
+      border-color:rgba(184,115,51,.6);
+      background:rgba(184,115,51,.12);
+    }
+
+    .question{
+      margin:0 0 18px;
+      padding:14px;
+      background:var(--panel);
+      border:1px solid var(--panelBorder);
+      border-radius:14px;
+    }
+    .prompt{ font-size:16px; margin:0 0 10px; color:#c9c9c9; }
+    .options{ display:grid; gap:10px; }
+    .option{
+      padding:12px;
+      border-radius:12px;
+      border:1px solid rgba(255,255,255,.12);
+      cursor:pointer;
+      background:rgba(255,255,255,.02);
+      user-select:none;
+      -webkit-tap-highlight-color: transparent;
+    }
+    .option.selected{
+      border-color:var(--copper);
+      background:rgba(184,115,51,.15);
+    }
+
+    pre{
+      white-space:pre-wrap;
+      background:#000;
+      padding:16px;
+      border-radius:14px;
+      border:1px solid rgba(255,255,255,.15);
+      margin-top:16px;
+    }
+
+    .hint{ color:var(--muted); font-size:12px; margin-top:10px; }
+
+    @media print{
+      .bar,.question,.hint{ display:none !important; }
+      body{ background:#fff; color:#111; }
+      pre{ border:none; background:#fff; color:#111; }
+    }
+  </style>
+</head>
+
+<body>
+  <div class="container">
+    <div class="bar">
+      <div class="left" id="progress">Answered 0 / 12</div>
+      <button onclick="resetAll()">Reset</button>
+      <button class="primary" onclick="generate()">Generate Profile</button>
+
+      <select id="exportFmt" aria-label="Export Format">
+        <option value="txt">Export .txt</option>
+        <option value="doc">Export .doc</option>
+        <option value="pdf">Export PDF</option>
+      </select>
+      <button onclick="exportOut()">Export</button>
+    </div>
+
+    <div id="app"></div>
+    <div class="hint">Tip: PDF export uses Print → “Save as PDF”.</div>
+  </div>
+
+<script>
+/**
+ * Single-file DSR questionnaire with:
+ * - Reset + Generate
+ * - Export (txt/doc/pdf)
+ * - localStorage persistence
+ */
+
+// ----------------------------
+// Question Bank (12) — includes Rev 5 Q12
+// ----------------------------
+const QUESTIONS = [
+  { key:"q1",  prompt:"1. When you sense a problem starting:", options:[
+    "Shut it down fast, even if you don’t have the full story yet.",
+    "Wait until you’re sure it’s real, even if it grows while you watch.",
+    "Step back and conserve energy, even if people think you don’t care.",
+    "Handle it differently depending on who’s involved, even if it feels unfair."
+  ], map:{0:"A",1:"B",2:"C",3:"D"} },
+
+  { key:"q2",  prompt:"2. When a safety rule is broken:", options:[
+    "Stop it immediately, even if it creates tension.",
+    "Correct it later when emotions cool, even if it looks ignored at first.",
+    "Let systems or supervisors handle it, even if urgency fades.",
+    "Decide case-by-case, even if the line feels inconsistent."
+  ], map:{0:"A",1:"B",2:"C",3:"D"} },
+
+  { key:"q3",  prompt:"3. When technical details matter:", options:[
+    "Act on what you already know, even if updates get missed.",
+    "Double-check before acting, even if it slows things down.",
+    "Bring in experts fast, even if your authority takes a hit.",
+    "Decide based on risk, even if others want one hard rule."
+  ], map:{0:"A",1:"B",2:"C",3:"D"} },
+
+  { key:"q4",  prompt:"4. After an issue is found:", options:[
+    "Stay with it until it’s closed, even if it drains you.",
+    "Handle the big parts first, even if smaller things pile up.",
+    "Hand it off and move on, even if you lose visibility.",
+    "Revisit only if it comes back, even if problems repeat."
+  ], map:{0:"A",1:"B",2:"C",3:"D"} },
+
+  { key:"q5",  prompt:"5. When you’re on site:", options:[
+    "Set clear direction, even if it limits independence.",
+    "Support when needed, even if early issues slip by.",
+    "Let the crew self-correct, even if teaching moments are missed.",
+    "Change style based on the moment, even if it feels inconsistent."
+  ], map:{0:"A",1:"B",2:"C",3:"D"} },
+
+  { key:"q6",  prompt:"6. When conflict shows up:", options:[
+    "Address it head-on, even if it’s uncomfortable.",
+    "Wait for the right time, even if it looks like avoidance.",
+    "Stay out unless forced in, even if resentment builds.",
+    "Adjust based on the person, even if standards blur."
+  ], map:{0:"A",1:"B",2:"C",3:"D"} },
+
+  { key:"q7",  prompt:"7. When enforcing standards:", options:[
+    "Apply the same rule to everyone, even if edge cases get ignored.",
+    "Allow exceptions, even if standards slowly drift.",
+    "Focus where risk is highest, even if it looks uneven.",
+    "Balance judgment and consistency, even if accountability feels fuzzy."
+  ], map:{0:"A",1:"B",2:"C",3:"D"} },
+
+  { key:"q8",  prompt:"8. When watching for hazards:", options:[
+    "Constantly scan ahead, even if it’s exhausting.",
+    "Deal with hazards as they appear, even if early signs are missed.",
+    "Rely on crews to report issues, even if some slip through.",
+    "Shift focus by job phase, even if timing is off."
+  ], map:{0:"A",1:"B",2:"C",3:"D"} },
+
+  { key:"q9",  prompt:"9. Your behavior sets the tone when you:", options:[
+    "Model the standard all the time, even if pressure builds.",
+    "Mostly follow the rules, even if fatigue causes slips.",
+    "Focus on results, even if shortcuts spread.",
+    "Adjust under pressure, even if signals get mixed."
+  ], map:{0:"A",1:"B",2:"C",3:"D"} },
+
+  { key:"q10", prompt:"10. When it comes to paperwork:", options:[
+    "Keep everything current, even if field time suffers.",
+    "Catch up later, even if details fade.",
+    "Document only basics, even if it hurts later.",
+    "Focus on high-risk items, even if small things go undocumented."
+  ], map:{0:"A",1:"B",2:"C",3:"D"} },
+
+  { key:"q11", prompt:"11. When someone brings you information:", options:[
+    "Listen fully, even if it takes longer.",
+    "Move quickly to action, even if context is missed.",
+    "Filter for what matters now, even if details get lost.",
+    "Adjust response to urgency and person, even if it feels inconsistent."
+  ], map:{0:"A",1:"B",2:"C",3:"D"} },
+
+  // Rev 5 missing item you mentioned
+  { key:"q12", prompt:"12. When you have information and tools that could solve a problem:", options:[
+    "Review the available tools and guidance first, even if it slows the solution down.",
+    "Loop in your supervisor early to align expectations, even if the answer seems obvious.",
+    "Use your own judgment to resolve it quickly, even if it doesn’t follow the expected path.",
+    "Push responsibility to the subcontractor to work it out, even if clarity and consistency suffer."
+  ], map:{0:"A",1:"B",2:"C",3:"D"} },
+];
+
+// ----------------------------
+// State + persistence
+// ----------------------------
+const STORAGE_KEY = "DSR_FEEDBACK_STATE_V1";
+let answers = {}; // { qKey: optionIndex }
+
+const app = document.getElementById("app");
+const progress = document.getElementById("progress");
+
+function saveState(){
+  try{
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({ answers }));
+  }catch(e){ /* ignore */ }
+}
+
+function loadState(){
+  try{
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if(!raw) return;
+    const data = JSON.parse(raw);
+    if(data && typeof data === "object" && data.answers) answers = data.answers;
+  }catch(e){ /* ignore */ }
+}
+
+function wipeState(){
+  try{ localStorage.removeItem(STORAGE_KEY); }catch(e){ /* ignore */ }
+}
+
+// ----------------------------
+// UI
+// ----------------------------
+function render(){
+  app.innerHTML = "";
+
+  QUESTIONS.forEach(q=>{
+    const d = document.createElement("div");
+    d.className = "question";
+
+    const p = document.createElement("div");
+    p.className = "prompt";
+    p.textContent = q.prompt;
+    d.appendChild(p);
+
+    const o = document.createElement("div");
+    o.className = "options";
+
+    q.options.forEach((t,i)=>{
+      const x = document.createElement("div");
+      x.className = "option";
+      x.textContent = t;
+
+      if(answers[q.key] === i) x.classList.add("selected");
+
+      x.onclick = ()=>{
+        answers[q.key] = i;
+        saveState();
+        render(); // simplest + reliable on mobile
+      };
+
+      o.appendChild(x);
+    });
+
+    d.appendChild(o);
+    app.appendChild(d);
+  });
+
+  updateProgress();
+  renderOutputIfExists();
+}
+
+function updateProgress(){
+  const count = Object.keys(answers).filter(k => answers[k] !== undefined).length;
+  progress.textContent = `Answered ${count} / ${QUESTIONS.length}`;
+}
+
+let outputText = ""; // keep latest generated text in memory
+
+function renderOutputIfExists(){
+  if(!outputText) return;
+
+  let pre = app.querySelector("pre");
+  if(!pre){
+    pre = document.createElement("pre");
+    app.appendChild(pre);
+  }
+  pre.textContent = outputText;
+}
+
+// ----------------------------
+// Actions
+// ----------------------------
+function resetAll(){
+  answers = {};
+  outputText = "";
+  wipeState();
+  render();
+}
+
+function generate(){
+  const answeredCount = Object.keys(answers).filter(k => answers[k] !== undefined).length;
+  if(answeredCount < QUESTIONS.length){
+    alert("Answer all questions first.");
+    return;
+  }
+
+  const counts = {A:0,B:0,C:0,D:0};
+
+  QUESTIONS.forEach(q=>{
+    const idx = answers[q.key];
+    const letter = q.map[idx];
+    counts[letter]++;
+  });
+
+  // Simple profile output (can be expanded to your full narrative format if you want)
+  let out = "";
+  out += "PROFILE SUMMARY\n\n";
+  out += "Pattern Mix:\n";
+  out += `A: ${counts.A}\n`;
+  out += `B: ${counts.B}\n`;
+  out += `C: ${counts.C}\n`;
+  out += `D: ${counts.D}\n\n`;
+
+  out += "Raw Selections:\n";
+  QUESTIONS.forEach(q=>{
+    const idx = answers[q.key];
+    const letter = q.map[idx];
+    out += `${q.key.toUpperCase()} (${letter}) - ${q.prompt}\n`;
+  });
+
+  outputText = out;
+  saveState();
+  render();
+}
+
+// ----------------------------
+// Export
+// ----------------------------
+function escapeHtml(str){
+  return str
+    .replaceAll("&","&amp;")
+    .replaceAll("<","&lt;")
+    .replaceAll(">","&gt;")
+    .replaceAll('"',"&quot;")
+    .replaceAll("'","&#039;");
+}
+
+function downloadBlob(filename, content, mime){
+  const blob = new Blob([content], {type:mime});
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  setTimeout(()=>{ URL.revokeObjectURL(url); a.remove(); }, 250);
+}
+
+function exportOut(){
+  if(!outputText){
+    alert("Generate Profile first.");
+    return;
+  }
+
+  const fmt = document.getElementById("exportFmt").value;
+  const base = "assessment_results";
+
+  if(fmt === "txt"){
+    downloadBlob(`${base}.txt`, outputText, "text/plain;charset=utf-8");
+    return;
+  }
+
+  if(fmt === "doc"){
+    const htmlDoc =
+      `<html><head><meta charset="utf-8"></head><body>` +
+      `<pre style="white-space:pre-wrap;font-family:Consolas,Menlo,monospace;">` +
+      `${escapeHtml(outputText)}` +
+      `</pre></body></html>`;
+    downloadBlob(`${base}.doc`, htmlDoc, "application/msword;charset=utf-8");
+    return;
+  }
+
+  if(fmt === "pdf"){
+    window.print();
+    return;
+  }
+}
+
+// ----------------------------
+// Boot
+// ----------------------------
+loadState();
+render();
+</script>
+</body>
+</html>
